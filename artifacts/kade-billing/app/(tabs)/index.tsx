@@ -6,6 +6,7 @@ import React, { useRef, useState } from "react";
 import {
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -166,6 +167,10 @@ function CheckoutModal({
 
   return (
     <Modal visible={visible} transparent animationType="slide">
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={{ flex: 1 }}
+      >
       <Pressable style={styles.overlay} onPress={onClose}>
         <Pressable style={[styles.checkoutSheet, { backgroundColor: colors.card }]}>
           <View style={[styles.sheetHandle, { backgroundColor: colors.muted }]} />
@@ -227,6 +232,7 @@ function CheckoutModal({
           </TouchableOpacity>
         </Pressable>
       </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
