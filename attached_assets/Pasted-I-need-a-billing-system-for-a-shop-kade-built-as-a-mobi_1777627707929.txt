@@ -1,0 +1,35 @@
+I need a billing system for a shop (kade) built as a mobile app. Here is how the product management and billing features should work:
+
+1. Product Management (Adding Products)
+Dual Language Names: When adding a new product, there must be input fields for both the English name and the Sinhala name.
+
+Unit Selection: You must be able to select how the item is measured (e.g., as a single Item/Piece, or in Kg, g, ml, or L).
+
+Pricing:
+
+If it is sold as a standard item/piece (not by weight or volume), we should be able to enter the price for one unit.
+
+If it is measured in Kg, g, ml, or L, we will enter the base price for 1 unit of measurement (e.g., price per 1 Kg). The system should later auto-calculate the total price based on the weight/volume entered during billing.
+
+Search vs. Print: The English name will be used by the cashier to search for the product in the app. The Sinhala name will be the one that gets printed on the final customer receipt.
+
+2. Billing Interface (Main Screen)
+Bill Tab: There should be a main tab (let's call it the "Bill" tab) where the cashier processes customer purchases.
+
+Search Bar: This tab must have a search bar at the top.
+
+Search & Suggestion: For example, if a customer is buying dhal ("parippu"), typing "pari" in the search bar should bring up "parippu" as an auto-suggestion.
+
+Adding to Cart: Once the cashier clicks the suggested product, they will enter the quantity. The product should then drop down and appear as a list item below the search bar.
+
+Custom Price Override: There should also be an option to manually change or add a custom price for the item directly from this screen if needed. (Note: "Parippu" is just an example; this applies to all goods).
+
+3. Payment and Checkout
+Total Calculation: Once all the customer's items are added to the list, the total bill amount should be displayed at the bottom.
+
+Cash Payment: When finalizing the bill for a cash payment, the system must provide a field to enter the exact cash amount handed over by the customer.
+
+Balance Calculation: After entering the given cash, the app must auto-calculate and display the balance amount (change) that needs to be returned to the customer.
+
+4. Receipt Printing
+Bluetooth Printer: Finally, when the "Print Receipt" button is pressed, the receipt (displaying the Sinhala product names) must be printed directly via a connected Bluetooth printer.

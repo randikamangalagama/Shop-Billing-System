@@ -1,0 +1,27 @@
+kind = "mobile"
+previewPath = "/"
+title = "Kade Billing"
+version = "1.0.0"
+id = "artifacts/kade-billing"
+router = "expo-domain"
+
+[[integratedSkills]]
+name = "expo"
+version = "1.0.0"
+
+[[services]]
+ensurePreviewReachable = "/status"
+name = "expo"
+paths = [ "/" ]
+localPort = 26115
+
+[services.development]
+run = "pnpm --filter @workspace/kade-billing run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/kade-billing", "run", "build" ]
+run = [ "pnpm", "--filter", "@workspace/kade-billing", "run", "serve" ]
+
+[services.env]
+PORT = "26115"
+BASE_PATH = "/"
