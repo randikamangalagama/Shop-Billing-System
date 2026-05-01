@@ -74,6 +74,10 @@ function QuantityModal({
 
   return (
     <Modal visible={visible} transparent animationType="slide">
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={{ flex: 1 }}
+      >
       <Pressable style={styles.overlay} onPress={onClose}>
         <Pressable style={[styles.sheet, { backgroundColor: colors.card }]}>
           <View style={[styles.sheetHandle, { backgroundColor: colors.muted }]} />
@@ -133,6 +137,7 @@ function QuantityModal({
           </TouchableOpacity>
         </Pressable>
       </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
