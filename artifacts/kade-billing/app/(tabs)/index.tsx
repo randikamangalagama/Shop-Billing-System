@@ -1,5 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import * as Print from "expo-print";
+import * as Sharing from "expo-sharing";
 import React, { useRef, useState } from "react";
 import {
   Alert,
@@ -18,6 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CartItem, Product, useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
+import { generateReceiptHtml } from "@/utils/receipt";
 
 function formatPrice(price: number) {
   return `Rs. ${price.toFixed(2)}`;
@@ -33,15 +36,24 @@ function QuantityModal({
   visible,
   onConfirm,
   onClose,
+  initialQty,
+  initialCustomPrice,
 }: {
   product: Product | null;
   visible: boolean;
   onConfirm: (qty: number, customPrice?: number) => void;
   onClose: () => void;
+  initialQty?: number;
+  initialCustomPrice?: number;
 }) {
   const colors = useColors();
-  const [qty, setQty] = useState("1");
-  const [price, setPrice] = useState("");
+  const [qty, setQty] = useState(initialQty?.toString() ?? "1");
+  const [price, setPrice] = useState(initialCustomPrice?.toString() ?? "");
+
+  React.useEffect(() => {
+    setQty(initialQty?.toString() ?? "1");
+    setPrice(initialCustomPrice?.toString() ?? "");
+  }, [product, initialQty, initialCustomPrice]);
 
   if (!product) return null;
 
@@ -82,7 +94,7 @@ function QuantityModal({
             value={qty}
             onChangeText={setQty}
             keyboardType="decimal-pad"
-            placeholder={isWeighted ? `e.g. 0.5` : "1"}
+            placeholder={isWeighted ? "0.5" : "1"}
             placeholderTextColor={colors.mutedForeground}
             autoFocus
           />
@@ -102,9 +114,11 @@ function QuantityModal({
             placeholderTextColor={colors.mutedForeground}
           />
 
-          {qty && !isNaN(parseFloat(qty)) && (
+          {qty && !isNaN(parseFloat(qty)) && parseFloat(qty) > 0 && (
             <Text style={[styles.totalPreview, { color: colors.primary }]}>
-              Total: {formatPrice((price ? parseFloat(price) : product.price) * parseFloat(qty))}
+              Total: {formatPrice(
+                (price && !isNaN(parseFloat(price)) ? parseFloat(price) : product.price) * parseFloat(qty)
+              )}
             </Text>
           )}
 
@@ -129,7 +143,7 @@ function CheckoutModal({
 }: {
   visible: boolean;
   onClose: () => void;
-  onComplete: (bill: ReturnType<ReturnType<typeof useApp>["saveBill"]>) => void;
+  onComplete: (bill: Bill) => void;
 }) {
   const colors = useColors();
   const { cartItems, cartTotal, saveBill } = useApp();
@@ -137,9 +151,10 @@ function CheckoutModal({
 
   const cashNum = parseFloat(cash) || 0;
   const change = cashNum - cartTotal;
+  const canPay = cashNum >= cartTotal && cartTotal > 0;
 
   const handlePay = () => {
-    if (cashNum < cartTotal) {
+    if (!canPay) {
       Alert.alert("Insufficient cash", "Cash given is less than total.");
       return;
     }
@@ -169,7 +184,13 @@ function CheckoutModal({
           <TextInput
             style={[
               styles.input,
-              { borderColor: colors.border, color: colors.foreground, backgroundColor: colors.searchBg, fontSize: 20 },
+              {
+                borderColor: colors.border,
+                color: colors.foreground,
+                backgroundColor: colors.searchBg,
+                fontSize: 24,
+                fontFamily: "Inter_700Bold",
+              },
             ]}
             value={cash}
             onChangeText={setCash}
@@ -186,50 +207,21 @@ function CheckoutModal({
                 { backgroundColor: change >= 0 ? colors.success + "18" : colors.destructive + "18" },
               ]}
             >
-              <Text
-                style={[
-                  styles.changeLabel,
-                  { color: change >= 0 ? colors.success : colors.destructive },
-                ]}
-              >
+              <Text style={[styles.changeLabel, { color: change >= 0 ? colors.success : colors.destructive }]}>
                 {change >= 0 ? "Balance" : "Shortfall"}
               </Text>
-              <Text
-                style={[
-                  styles.changeAmount,
-                  { color: change >= 0 ? colors.success : colors.destructive },
-                ]}
-              >
+              <Text style={[styles.changeAmount, { color: change >= 0 ? colors.success : colors.destructive }]}>
                 {formatPrice(Math.abs(change))}
               </Text>
             </View>
           )}
 
           <TouchableOpacity
-            style={[
-              styles.confirmBtn,
-              {
-                backgroundColor:
-                  cashNum >= cartTotal ? colors.success : colors.muted,
-              },
-            ]}
+            style={[styles.confirmBtn, { backgroundColor: canPay ? colors.success : colors.muted }]}
             onPress={handlePay}
-            disabled={cashNum < cartTotal}
           >
-            <Feather
-              name="check-circle"
-              size={18}
-              color={cashNum >= cartTotal ? "#fff" : colors.mutedForeground}
-            />
-            <Text
-              style={[
-                styles.confirmBtnText,
-                {
-                  color:
-                    cashNum >= cartTotal ? "#fff" : colors.mutedForeground,
-                },
-              ]}
-            >
+            <Feather name="check-circle" size={18} color={canPay ? "#fff" : colors.mutedForeground} />
+            <Text style={[styles.confirmBtnText, { color: canPay ? "#fff" : colors.mutedForeground }]}>
               Complete Payment
             </Text>
           </TouchableOpacity>
@@ -239,22 +231,78 @@ function CheckoutModal({
   );
 }
 
+type BillShape = {
+  items: CartItem[];
+  total: number;
+  cash: number;
+  change: number;
+  timestamp: number;
+};
+type Bill = BillShape & { id: string };
+
+async function printOrShareReceipt(bill: Bill, shopDetails: ReturnType<typeof useApp>["shopDetails"]) {
+  const html = generateReceiptHtml(bill, shopDetails);
+  try {
+    if (Platform.OS === "web") {
+      Alert.alert("Print", "Printing is only available on mobile devices.");
+      return;
+    }
+    Alert.alert(
+      "Print or Share",
+      "Choose how to handle the receipt",
+      [
+        {
+          text: "Print via Bluetooth",
+          onPress: async () => {
+            try {
+              await Print.printAsync({ html });
+            } catch {
+              Alert.alert("Print Error", "Could not connect to printer. Sharing as PDF instead.");
+              await shareAsPdf(html);
+            }
+          },
+        },
+        {
+          text: "Share as PDF",
+          onPress: () => shareAsPdf(html),
+        },
+        { text: "Cancel", style: "cancel" },
+      ]
+    );
+  } catch (e) {
+    Alert.alert("Error", String(e));
+  }
+}
+
+async function shareAsPdf(html: string) {
+  try {
+    const { uri } = await Print.printToFileAsync({ html, width: 320 });
+    const canShare = await Sharing.isAvailableAsync();
+    if (canShare) {
+      await Sharing.shareAsync(uri, {
+        mimeType: "application/pdf",
+        dialogTitle: "Share Receipt",
+        UTI: "com.adobe.pdf",
+      });
+    } else {
+      Alert.alert("PDF saved", uri);
+    }
+  } catch (e) {
+    Alert.alert("PDF Error", String(e));
+  }
+}
+
 function ReceiptModal({
   visible,
   bill,
   onClose,
 }: {
   visible: boolean;
-  bill: {
-    items: CartItem[];
-    total: number;
-    cash: number;
-    change: number;
-    timestamp: number;
-  } | null;
+  bill: Bill | null;
   onClose: () => void;
 }) {
   const colors = useColors();
+  const { shopDetails } = useApp();
   if (!bill) return null;
 
   const date = new Date(bill.timestamp);
@@ -263,10 +311,7 @@ function ReceiptModal({
     month: "2-digit",
     year: "numeric",
   });
-  const timeStr = date.toLocaleTimeString("en-LK", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const timeStr = date.toLocaleTimeString("en-LK", { hour: "2-digit", minute: "2-digit" });
 
   return (
     <Modal visible={visible} transparent animationType="fade">
@@ -277,95 +322,95 @@ function ReceiptModal({
           </TouchableOpacity>
 
           <ScrollView showsVerticalScrollIndicator={false}>
-            <View style={[styles.receiptPaper, { backgroundColor: colors.receiptBg }]}>
+            <View style={[styles.receiptPaper, { backgroundColor: colors.receiptBg, borderColor: colors.border }]}>
               <Text style={[styles.shopName, { color: colors.foreground }]}>
-                KADE
+                {shopDetails.name || "KADE"}
               </Text>
+              {!!shopDetails.phone && (
+                <Text style={[styles.shopMeta, { color: colors.mutedForeground }]}>{shopDetails.phone}</Text>
+              )}
+              {!!shopDetails.address && (
+                <Text style={[styles.shopMeta, { color: colors.mutedForeground }]}>{shopDetails.address}</Text>
+              )}
               <Text style={[styles.receiptDate, { color: colors.mutedForeground }]}>
-                {dateStr} {timeStr}
+                {dateStr}  {timeStr}
               </Text>
-              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              <View style={[styles.dashedLine, { borderColor: colors.border }]} />
+
+              <View style={styles.receiptHeader}>
+                <Text style={[styles.receiptColLabel, { color: colors.mutedForeground, flex: 2 }]}>Item</Text>
+                <Text style={[styles.receiptColLabel, { color: colors.mutedForeground, flex: 1, textAlign: "right" }]}>Qty</Text>
+                <Text style={[styles.receiptColLabel, { color: colors.mutedForeground, flex: 1.2, textAlign: "right" }]}>Price</Text>
+                <Text style={[styles.receiptColLabel, { color: colors.mutedForeground, flex: 1.2, textAlign: "right" }]}>Total</Text>
+              </View>
 
               {bill.items.map((item) => {
                 const price = item.customPrice ?? item.product.price;
                 const lineTotal = price * item.quantity;
-                const unitSuffix =
-                  item.product.unit === "piece" ? "" : ` ${item.product.unit}`;
+                const unitSuffix = item.product.unit === "piece" ? "" : ` ${item.product.unit}`;
                 return (
-                  <View key={item.cartId} style={styles.receiptRow}>
-                    <View style={{ flex: 1 }}>
+                  <View key={item.cartId} style={styles.receiptItemRow}>
+                    <View style={{ flex: 2 }}>
                       <Text style={[styles.receiptItemSi, { color: colors.foreground }]}>
                         {item.product.nameSi}
                       </Text>
-                      <Text style={[styles.receiptItemSub, { color: colors.mutedForeground }]}>
-                        {item.quantity}{unitSuffix} × Rs. {price.toFixed(2)}
-                      </Text>
                     </View>
-                    <Text style={[styles.receiptItemTotal, { color: colors.foreground }]}>
+                    <Text style={[styles.receiptItemVal, { color: colors.mutedForeground, flex: 1 }]}>
+                      {item.quantity}{unitSuffix}
+                    </Text>
+                    <Text style={[styles.receiptItemVal, { color: colors.mutedForeground, flex: 1.2 }]}>
+                      {price.toFixed(2)}
+                    </Text>
+                    <Text style={[styles.receiptItemTotal, { color: colors.foreground, flex: 1.2 }]}>
                       {lineTotal.toFixed(2)}
                     </Text>
                   </View>
                 );
               })}
 
-              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              <View style={[styles.dashedLine, { borderColor: colors.border }]} />
 
-              <View style={styles.receiptSummaryRow}>
-                <Text style={[styles.receiptSummaryLabel, { color: colors.foreground }]}>
-                  TOTAL
-                </Text>
-                <Text style={[styles.receiptSummaryValue, { color: colors.foreground }]}>
-                  Rs. {bill.total.toFixed(2)}
-                </Text>
+              <View style={styles.summaryRow}>
+                <Text style={[styles.summaryLabel, { color: colors.foreground }]}>TOTAL</Text>
+                <Text style={[styles.summaryValue, { color: colors.foreground }]}>Rs. {bill.total.toFixed(2)}</Text>
               </View>
-              <View style={styles.receiptSummaryRow}>
-                <Text style={[styles.receiptSummaryLabel, { color: colors.mutedForeground }]}>
-                  CASH
-                </Text>
-                <Text style={[styles.receiptSummaryValue, { color: colors.mutedForeground }]}>
-                  Rs. {bill.cash.toFixed(2)}
-                </Text>
+              <View style={styles.summaryRow}>
+                <Text style={[styles.summaryLabel, { color: colors.mutedForeground }]}>CASH</Text>
+                <Text style={[styles.summaryValue, { color: colors.mutedForeground }]}>Rs. {bill.cash.toFixed(2)}</Text>
               </View>
-              <View style={styles.receiptSummaryRow}>
-                <Text style={[styles.receiptSummaryLabel, { color: colors.success }]}>
-                  BALANCE
-                </Text>
-                <Text style={[styles.receiptSummaryValue, { color: colors.success }]}>
-                  Rs. {bill.change.toFixed(2)}
-                </Text>
+              <View style={styles.summaryRow}>
+                <Text style={[styles.summaryLabel, { color: colors.success }]}>BALANCE</Text>
+                <Text style={[styles.summaryValue, { color: colors.success }]}>Rs. {bill.change.toFixed(2)}</Text>
               </View>
 
-              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              <View style={[styles.dashedLine, { borderColor: colors.border }]} />
               <Text style={[styles.receiptFooter, { color: colors.mutedForeground }]}>
                 ස්තූතියි · Thank you
               </Text>
             </View>
 
-            <TouchableOpacity
-              style={[styles.printBtn, { backgroundColor: colors.primary }]}
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                Alert.alert(
-                  "Print Receipt",
-                  "Connect a Bluetooth thermal printer to your device and ensure it is paired, then tap Print.",
-                  [
-                    { text: "Cancel", style: "cancel" },
-                    {
-                      text: "Print",
-                      onPress: () => {
-                        Alert.alert(
-                          "Printing...",
-                          "Receipt sent to printer."
-                        );
-                      },
-                    },
-                  ]
-                );
-              }}
-            >
-              <Feather name="printer" size={18} color="#fff" />
-              <Text style={styles.printBtnText}>Print Receipt</Text>
-            </TouchableOpacity>
+            <View style={styles.printOptions}>
+              <TouchableOpacity
+                style={[styles.printBtn, { backgroundColor: colors.primary }]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                  printOrShareReceipt(bill, shopDetails);
+                }}
+              >
+                <Feather name="printer" size={18} color="#fff" />
+                <Text style={styles.printBtnText}>Print Receipt</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.shareBtn, { backgroundColor: colors.muted, borderColor: colors.border }]}
+                onPress={() => {
+                  const html = generateReceiptHtml(bill, shopDetails);
+                  shareAsPdf(html);
+                }}
+              >
+                <Feather name="share-2" size={18} color={colors.foreground} />
+                <Text style={[styles.shareBtnText, { color: colors.foreground }]}>Share PDF</Text>
+              </TouchableOpacity>
+            </View>
           </ScrollView>
         </View>
       </View>
@@ -376,21 +421,24 @@ function ReceiptModal({
 export default function BillScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { products, cartItems, removeFromCart, updateCartItem, cartTotal, clearCart, addToCart } =
-    useApp();
+  const {
+    products,
+    cartItems,
+    removeFromCart,
+    updateCartItem,
+    cartTotal,
+    clearCart,
+    addToCart,
+  } = useApp();
 
   const [search, setSearch] = useState("");
   const [suggestions, setSuggestions] = useState<Product[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [editInitialQty, setEditInitialQty] = useState<number | undefined>();
+  const [editInitialPrice, setEditInitialPrice] = useState<number | undefined>();
   const [qtyModalVisible, setQtyModalVisible] = useState(false);
   const [checkoutVisible, setCheckoutVisible] = useState(false);
-  const [receiptBill, setReceiptBill] = useState<{
-    items: CartItem[];
-    total: number;
-    cash: number;
-    change: number;
-    timestamp: number;
-  } | null>(null);
+  const [receiptBill, setReceiptBill] = useState<Bill | null>(null);
   const [receiptVisible, setReceiptVisible] = useState(false);
   const [editingCartId, setEditingCartId] = useState<string | null>(null);
 
@@ -402,10 +450,9 @@ export default function BillScreen() {
       setSuggestions([]);
       return;
     }
-    const filtered = products.filter((p) =>
-      p.nameEn.toLowerCase().includes(text.toLowerCase())
-    );
-    setSuggestions(filtered);
+    const q = text.toLowerCase();
+    const filtered = products.filter((p) => p.nameEn.toLowerCase().includes(q));
+    setSuggestions(filtered.slice(0, 6));
   };
 
   const handleSelectProduct = (product: Product) => {
@@ -414,6 +461,8 @@ export default function BillScreen() {
     setSuggestions([]);
     setSearch("");
     setEditingCartId(null);
+    setEditInitialQty(undefined);
+    setEditInitialPrice(undefined);
     setQtyModalVisible(true);
   };
 
@@ -426,49 +475,45 @@ export default function BillScreen() {
     }
     setQtyModalVisible(false);
     setSelectedProduct(null);
+    setEditingCartId(null);
   };
 
   const handleEditCartItem = (item: CartItem) => {
     setSelectedProduct(item.product);
     setEditingCartId(item.cartId);
+    setEditInitialQty(item.quantity);
+    setEditInitialPrice(item.customPrice);
     setQtyModalVisible(true);
   };
 
+  const topPad = Platform.OS === "web" ? 67 : insets.top;
+  const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {/* Header */}
       <View
         style={[
           styles.header,
-          {
-            backgroundColor: colors.card,
-            paddingTop: Platform.OS === "web" ? 67 : insets.top + 12,
-            borderBottomColor: colors.border,
-          },
+          { backgroundColor: colors.card, paddingTop: topPad + 12, borderBottomColor: colors.border },
         ]}
       >
-        <Text style={[styles.headerTitle, { color: colors.foreground }]}>
-          Bill
-        </Text>
+        <Text style={[styles.headerTitle, { color: colors.foreground }]}>Bill</Text>
         {cartItems.length > 0 && (
           <TouchableOpacity
-            onPress={() => {
+            onPress={() =>
               Alert.alert("Clear Bill", "Remove all items from this bill?", [
                 { text: "Cancel", style: "cancel" },
-                {
-                  text: "Clear",
-                  style: "destructive",
-                  onPress: () => clearCart(),
-                },
-              ]);
-            }}
+                { text: "Clear", style: "destructive", onPress: clearCart },
+              ])
+            }
           >
-            <Text style={[styles.clearText, { color: colors.destructive }]}>
-              Clear
-            </Text>
+            <Text style={[styles.clearText, { color: colors.destructive }]}>Clear</Text>
           </TouchableOpacity>
         )}
       </View>
 
+      {/* Search */}
       <View style={[styles.searchContainer, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
         <View style={[styles.searchBar, { backgroundColor: colors.searchBg }]}>
           <Feather name="search" size={18} color={colors.mutedForeground} />
@@ -496,10 +541,8 @@ export default function BillScreen() {
                 style={[styles.suggestionItem, { borderBottomColor: colors.border }]}
                 onPress={() => handleSelectProduct(p)}
               >
-                <View>
-                  <Text style={[styles.suggestionName, { color: colors.foreground }]}>
-                    {p.nameEn}
-                  </Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.suggestionName, { color: colors.foreground }]}>{p.nameEn}</Text>
                   <Text style={[styles.suggestionSub, { color: colors.mutedForeground }]}>
                     {p.nameSi} · {formatPrice(p.price)}/{unitLabel(p.unit)}
                   </Text>
@@ -511,29 +554,29 @@ export default function BillScreen() {
         )}
       </View>
 
+      {/* Content */}
       {cartItems.length === 0 ? (
         <View style={styles.emptyCart}>
-          <Feather name="shopping-cart" size={48} color={colors.border} />
+          <Feather name="shopping-cart" size={52} color={colors.border} />
+          <Text style={[styles.emptyTitle, { color: colors.foreground }]}>Bill is empty</Text>
           <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-            Search a product to start billing
+            Search a product above to start billing
           </Text>
         </View>
       ) : (
         <FlatList
           data={cartItems}
           keyExtractor={(item) => item.cartId}
-          contentContainerStyle={{
-            paddingHorizontal: 16,
-            paddingTop: 12,
-            paddingBottom: Platform.OS === "web" ? 200 : 180,
-          }}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10 }}
+          keyboardShouldPersistTaps="handled"
           renderItem={({ item }) => {
             const price = item.customPrice ?? item.product.price;
             const lineTotal = price * item.quantity;
             const isWeighted = item.product.unit !== "piece";
             return (
               <View style={[styles.cartCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, gap: 2 }}>
                   <Text style={[styles.cartItemName, { color: colors.foreground }]}>
                     {item.product.nameEn}
                   </Text>
@@ -541,8 +584,8 @@ export default function BillScreen() {
                     {item.product.nameSi}
                   </Text>
                   <Text style={[styles.cartItemMeta, { color: colors.mutedForeground }]}>
-                    {item.quantity}{isWeighted ? ` ${item.product.unit}` : " pcs"} ×{" "}
-                    Rs. {price.toFixed(2)}
+                    {item.quantity}{isWeighted ? ` ${item.product.unit}` : " pcs"} × Rs.{" "}
+                    {price.toFixed(2)}
                     {item.customPrice !== undefined && (
                       <Text style={{ color: colors.accent }}> (custom)</Text>
                     )}
@@ -576,15 +619,12 @@ export default function BillScreen() {
         />
       )}
 
+      {/* Footer — always in flex flow, never absolute */}
       {cartItems.length > 0 && (
         <View
           style={[
             styles.footer,
-            {
-              backgroundColor: colors.card,
-              borderTopColor: colors.border,
-              paddingBottom: Platform.OS === "web" ? 34 : insets.bottom + 12,
-            },
+            { backgroundColor: colors.card, borderTopColor: colors.border, paddingBottom: bottomPad + 12 },
           ]}
         >
           <View style={styles.footerRow}>
@@ -602,7 +642,7 @@ export default function BillScreen() {
               setCheckoutVisible(true);
             }}
           >
-            <Feather name="dollar-sign" size={18} color="#fff" />
+            <Feather name="dollar-sign" size={20} color="#fff" />
             <Text style={styles.checkoutBtnText}>Checkout</Text>
           </TouchableOpacity>
         </View>
@@ -611,10 +651,13 @@ export default function BillScreen() {
       <QuantityModal
         product={selectedProduct}
         visible={qtyModalVisible}
+        initialQty={editInitialQty}
+        initialCustomPrice={editInitialPrice}
         onConfirm={handleQtyConfirm}
         onClose={() => {
           setQtyModalVisible(false);
           setSelectedProduct(null);
+          setEditingCartId(null);
         }}
       />
 
@@ -650,7 +693,7 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 26, fontFamily: "Inter_700Bold" },
   clearText: { fontSize: 14, fontFamily: "Inter_500Medium" },
   searchContainer: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 10,
     borderBottomWidth: 1,
     zIndex: 10,
@@ -660,24 +703,23 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 11,
     borderRadius: 12,
   },
   searchInput: { flex: 1, fontSize: 16, fontFamily: "Inter_400Regular" },
   suggestionList: {
     position: "absolute",
     top: 62,
-    left: 16,
-    right: 16,
+    left: 14,
+    right: 14,
     borderRadius: 12,
     borderWidth: 1,
     zIndex: 100,
     elevation: 8,
     shadowColor: "#000",
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
+    shadowOpacity: 0.12,
+    shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
-    maxHeight: 240,
     overflow: "hidden",
   },
   suggestionItem: {
@@ -687,208 +729,90 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderBottomWidth: 1,
+    gap: 12,
   },
   suggestionName: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
   suggestionSub: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 2 },
-  emptyCart: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 12,
-  },
+  emptyCart: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10 },
+  emptyTitle: { fontSize: 18, fontFamily: "Inter_700Bold" },
   emptyText: {
-    fontSize: 15,
+    fontSize: 14,
     fontFamily: "Inter_400Regular",
     textAlign: "center",
     paddingHorizontal: 40,
+    lineHeight: 20,
   },
   cartCard: {
     flexDirection: "row",
     borderRadius: 12,
     borderWidth: 1,
-    padding: 14,
-    marginBottom: 10,
+    padding: 13,
+    marginBottom: 8,
     gap: 10,
   },
   cartItemName: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
-  cartItemSi: { fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 2 },
-  cartItemMeta: { fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 4 },
+  cartItemSi: { fontSize: 12, fontFamily: "Inter_400Regular" },
+  cartItemMeta: { fontSize: 12, fontFamily: "Inter_400Regular" },
   cartRight: { alignItems: "flex-end", gap: 8 },
   cartLineTotal: { fontSize: 16, fontFamily: "Inter_700Bold" },
   cartActions: { flexDirection: "row", gap: 8 },
-  iconBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  iconBtn: { width: 32, height: 32, borderRadius: 8, alignItems: "center", justifyContent: "center" },
   footer: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
     paddingTop: 14,
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     borderTopWidth: 1,
-    gap: 12,
+    gap: 10,
   },
-  footerRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
+  footerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   footerLabel: { fontSize: 14, fontFamily: "Inter_400Regular" },
-  footerTotal: { fontSize: 24, fontFamily: "Inter_700Bold" },
+  footerTotal: { fontSize: 26, fontFamily: "Inter_700Bold" },
   checkoutBtn: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    paddingVertical: 14,
+    paddingVertical: 16,
     borderRadius: 14,
   },
-  checkoutBtnText: {
-    color: "#fff",
-    fontSize: 16,
-    fontFamily: "Inter_700Bold",
-  },
-  overlay: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.4)",
-    justifyContent: "flex-end",
-  },
-  sheet: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 24,
-    paddingBottom: 40,
-    gap: 14,
-  },
-  sheetHandle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    alignSelf: "center",
-    marginBottom: 8,
-  },
+  checkoutBtnText: { color: "#fff", fontSize: 17, fontFamily: "Inter_700Bold" },
+  overlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "flex-end" },
+  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingBottom: 40, gap: 14 },
+  sheetHandle: { width: 40, height: 4, borderRadius: 2, alignSelf: "center", marginBottom: 8 },
   sheetTitle: { fontSize: 20, fontFamily: "Inter_700Bold" },
-  sheetSub: { fontSize: 14, fontFamily: "Inter_400Regular", marginTop: -10 },
+  sheetSub: { fontSize: 14, fontFamily: "Inter_400Regular", marginTop: -8 },
   fieldLabel: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 16,
-    fontFamily: "Inter_400Regular",
-  },
-  totalPreview: {
-    fontSize: 18,
-    fontFamily: "Inter_700Bold",
-    textAlign: "center",
-  },
-  confirmBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 14,
-    borderRadius: 14,
-    marginTop: 4,
-  },
+  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 13, fontSize: 16, fontFamily: "Inter_400Regular" },
+  totalPreview: { fontSize: 20, fontFamily: "Inter_700Bold", textAlign: "center" },
+  confirmBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 15, borderRadius: 14, marginTop: 4 },
   confirmBtnText: { fontSize: 16, fontFamily: "Inter_700Bold" },
-  checkoutSheet: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 24,
-    paddingBottom: 40,
-    gap: 16,
-  },
-  totalRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    padding: 16,
-    borderRadius: 12,
-  },
+  checkoutSheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingBottom: 40, gap: 16 },
+  totalRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 16, borderRadius: 12 },
   totalLabel: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
-  totalAmount: { fontSize: 28, fontFamily: "Inter_700Bold" },
-  changeRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    padding: 14,
-    borderRadius: 12,
-  },
+  totalAmount: { fontSize: 30, fontFamily: "Inter_700Bold" },
+  changeRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 14, borderRadius: 12 },
   changeLabel: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
-  changeAmount: { fontSize: 24, fontFamily: "Inter_700Bold" },
-  receiptOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.5)",
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 20,
-  },
-  receiptContainer: {
-    width: "100%",
-    maxHeight: "90%",
-    borderRadius: 20,
-    padding: 20,
-  },
-  closeReceiptBtn: {
-    alignSelf: "flex-end",
-    marginBottom: 8,
-  },
-  receiptPaper: {
-    padding: 20,
-    borderRadius: 12,
-    marginBottom: 16,
-  },
-  shopName: {
-    fontSize: 24,
-    fontFamily: "Inter_700Bold",
-    textAlign: "center",
-    letterSpacing: 4,
-  },
-  receiptDate: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-    textAlign: "center",
-    marginTop: 4,
-    marginBottom: 10,
-  },
-  divider: { height: 1, marginVertical: 10 },
-  receiptRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    paddingVertical: 6,
-  },
-  receiptItemSi: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
-  receiptItemSub: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 2 },
-  receiptItemTotal: { fontSize: 15, fontFamily: "Inter_700Bold" },
-  receiptSummaryRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 4,
-  },
-  receiptSummaryLabel: { fontSize: 13, fontFamily: "Inter_600SemiBold", letterSpacing: 1 },
-  receiptSummaryValue: { fontSize: 16, fontFamily: "Inter_700Bold" },
-  receiptFooter: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-    textAlign: "center",
-    marginTop: 8,
-  },
-  printBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 14,
-    borderRadius: 14,
-  },
-  printBtnText: { color: "#fff", fontSize: 16, fontFamily: "Inter_700Bold" },
+  changeAmount: { fontSize: 26, fontFamily: "Inter_700Bold" },
+  receiptOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "center", alignItems: "center", padding: 16 },
+  receiptContainer: { width: "100%", maxHeight: "92%", borderRadius: 20, padding: 18 },
+  closeReceiptBtn: { alignSelf: "flex-end", marginBottom: 6 },
+  receiptPaper: { padding: 18, borderRadius: 12, borderWidth: 1, marginBottom: 14 },
+  shopName: { fontSize: 22, fontFamily: "Inter_700Bold", textAlign: "center", letterSpacing: 4 },
+  shopMeta: { fontSize: 11, fontFamily: "Inter_400Regular", textAlign: "center", marginTop: 2 },
+  receiptDate: { fontSize: 11, fontFamily: "Inter_400Regular", textAlign: "center", marginTop: 6, marginBottom: 8 },
+  dashedLine: { borderTopWidth: 1, borderStyle: "dashed", marginVertical: 10 },
+  receiptHeader: { flexDirection: "row", marginBottom: 4 },
+  receiptColLabel: { fontSize: 10, fontFamily: "Inter_600SemiBold", letterSpacing: 0.5, textTransform: "uppercase" },
+  receiptItemRow: { flexDirection: "row", alignItems: "flex-start", paddingVertical: 5 },
+  receiptItemSi: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  receiptItemVal: { fontSize: 12, fontFamily: "Inter_400Regular", textAlign: "right" },
+  receiptItemTotal: { fontSize: 13, fontFamily: "Inter_700Bold", textAlign: "right" },
+  summaryRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 3 },
+  summaryLabel: { fontSize: 12, fontFamily: "Inter_600SemiBold", letterSpacing: 0.8 },
+  summaryValue: { fontSize: 16, fontFamily: "Inter_700Bold" },
+  receiptFooter: { fontSize: 12, fontFamily: "Inter_400Regular", textAlign: "center", marginTop: 6 },
+  printOptions: { flexDirection: "row", gap: 10 },
+  printBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 14, borderRadius: 14 },
+  printBtnText: { color: "#fff", fontSize: 15, fontFamily: "Inter_700Bold" },
+  shareBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 14, borderRadius: 14, borderWidth: 1 },
+  shareBtnText: { fontSize: 15, fontFamily: "Inter_700Bold" },
 });
