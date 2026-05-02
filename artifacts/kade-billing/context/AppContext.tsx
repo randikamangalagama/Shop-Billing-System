@@ -41,6 +41,7 @@ export interface ShopDetails {
   name: string;
   phone: string;
   address: string;
+  receiptMessage: string;
 }
 
 interface AppContextValue {
@@ -73,7 +74,7 @@ const PRODUCTS_KEY = "kade_products";
 const BILLS_KEY = "kade_bills";
 const SHOP_KEY = "kade_shop";
 
-const DEFAULT_SHOP: ShopDetails = { name: "KADE", phone: "", address: "" };
+const DEFAULT_SHOP: ShopDetails = { name: "KADE", phone: "", address: "", receiptMessage: "ස්තූතියි · Thank you" };
 
 function genId(): string {
   return Date.now().toString() + Math.random().toString(36).substr(2, 9);
@@ -215,7 +216,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       const path = FileSystem.documentDirectory + "kade-backup.json";
       await FileSystem.writeAsStringAsync(path, data, {
-        encoding: FileSystem.EncodingType.UTF8,
+        encoding: "utf8",
       });
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
@@ -246,7 +247,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const asset = result.assets[0];
       const content = await FileSystem.readAsStringAsync(asset.uri, {
-        encoding: FileSystem.EncodingType.UTF8,
+        encoding: "utf8",
       });
       const imported = JSON.parse(content);
 

@@ -172,7 +172,7 @@ export function generateReceiptHtml(bill: Bill, shop: ShopDetails): string {
   </table>
   <hr class="divider">
   <div class="footer">
-    <span class="sinhala">ස්තූතියි</span> · Thank you<br>
+    <span class="sinhala">${shop.receiptMessage || "ස්තූතියි · Thank you"}</span><br>
     ${shop.name || "KADE"}
   </div>
 </body>

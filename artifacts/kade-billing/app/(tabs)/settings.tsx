@@ -154,6 +154,20 @@ export default function SettingsScreen() {
               multiline
             />
           </View>
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+          <View style={styles.fieldGroup}>
+            <Text style={[styles.fieldLabel, { color: colors.foreground }]}>Receipt Footer Message</Text>
+            <Text style={[styles.fieldHint, { color: colors.mutedForeground }]}>
+              Printed at the bottom of every receipt (supports Sinhala)
+            </Text>
+            <TextInput
+              style={[styles.input, { borderColor: colors.border, color: colors.foreground, backgroundColor: colors.searchBg }]}
+              value={localShop.receiptMessage}
+              onChangeText={(v) => handleChange("receiptMessage", v)}
+              placeholder="e.g. ස්තූතියි · Thank you"
+              placeholderTextColor={colors.mutedForeground}
+            />
+          </View>
           {dirty && (
             <TouchableOpacity
               style={[styles.saveBtn, { backgroundColor: colors.primary }]}

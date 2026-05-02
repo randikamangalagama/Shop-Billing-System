@@ -102,6 +102,8 @@ function QuantityModal({
             placeholder={isWeighted ? "0.5" : "1"}
             placeholderTextColor={colors.mutedForeground}
             autoFocus
+            returnKeyType="done"
+            onSubmitEditing={handleConfirm}
           />
 
           <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
@@ -396,7 +398,7 @@ function ReceiptModal({
 
               <View style={[styles.dashedLine, { borderColor: colors.border }]} />
               <Text style={[styles.receiptFooter, { color: colors.mutedForeground }]}>
-                ස්තූතියි · Thank you
+                {shopDetails.receiptMessage || "ස්තූතියි · Thank you"}
               </Text>
             </View>
 
