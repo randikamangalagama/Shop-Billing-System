@@ -135,14 +135,14 @@ function BillDetailModal({
             <View style={[styles.colHeader, { borderBottomColor: colors.border }]}>
               <Text style={[styles.colHeaderText, { color: colors.mutedForeground, flex: 2 }]}>Item</Text>
               <Text style={[styles.colHeaderText, { color: colors.mutedForeground, flex: 1, textAlign: "right" }]}>Qty</Text>
-              <Text style={[styles.colHeaderText, { color: colors.mutedForeground, flex: 1.2, textAlign: "right" }]}>Price</Text>
               <Text style={[styles.colHeaderText, { color: colors.mutedForeground, flex: 1.2, textAlign: "right" }]}>Total</Text>
             </View>
 
             {bill.items.map((item: CartItem) => {
-              const price = item.customPrice ?? item.product.price;
-              const lineTotal = price * item.quantity;
-              const isWeighted = item.product.unit !== "piece";
+              const qtyDisplay = item.sellUnit === "piece"
+                ? `${item.quantity}`
+                : `${item.quantity}${item.sellUnit}`;
+              const lineTotal = item.lineTotal ?? (item.customPrice ?? item.product.price) * item.quantity;
               return (
                 <View
                   key={item.cartId}
@@ -155,15 +155,17 @@ function BillDetailModal({
                     <Text style={[styles.itemNameEn, { color: colors.mutedForeground }]}>
                       {item.product.nameEn}
                     </Text>
+                    {(item.sellUnit && item.sellUnit !== item.product.unit) && (
+                      <Text style={[styles.itemNameEn, { color: colors.mutedForeground }]}>
+                        @{item.product.price}/{item.product.unit}
+                      </Text>
+                    )}
                   </View>
                   <Text style={[styles.itemVal, { color: colors.mutedForeground, flex: 1 }]}>
-                    {item.quantity}{isWeighted ? ` ${item.product.unit}` : ""}
-                  </Text>
-                  <Text style={[styles.itemVal, { color: colors.mutedForeground, flex: 1.2 }]}>
-                    {price.toFixed(2)}
+                    {qtyDisplay}
                   </Text>
                   <Text style={[styles.lineTotal, { color: colors.foreground, flex: 1.2 }]}>
-                    {lineTotal.toFixed(2)}
+                    Rs. {lineTotal.toFixed(2)}
                   </Text>
                 </View>
               );

@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as DocumentPicker from "expo-document-picker";
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import React, {
   createContext,
@@ -12,6 +12,7 @@ import React, {
 import { Alert, Platform } from "react-native";
 
 export type Unit = "piece" | "kg" | "g" | "ml" | "L";
+export type PrinterWidth = "58mm" | "80mm";
 
 export interface Product {
   id: string;
@@ -24,8 +25,10 @@ export interface Product {
 export interface CartItem {
   cartId: string;
   product: Product;
-  quantity: number;
-  customPrice?: number;
+  quantity: number;   // in sellUnit
+  sellUnit: Unit;     // unit used when selling (may differ from product.unit)
+  lineTotal: number;  // pre-calculated total for this line
+  customPrice?: number; // overrides entire lineTotal
 }
 
 export interface Bill {
@@ -42,6 +45,32 @@ export interface ShopDetails {
   phone: string;
   address: string;
   receiptMessage: string;
+  printerWidth: PrinterWidth;
+}
+
+/** Convert quantity from sellUnit to product's base unit, return line total */
+export function calcLineTotal(
+  product: Product,
+  quantity: number,
+  sellUnit: Unit,
+  customPrice?: number
+): number {
+  if (customPrice !== undefined) return customPrice;
+  let qtyInBase = quantity;
+  if (product.unit === "kg" && sellUnit === "g") qtyInBase = quantity / 1000;
+  else if (product.unit === "g" && sellUnit === "kg") qtyInBase = quantity * 1000;
+  else if (product.unit === "L" && sellUnit === "ml") qtyInBase = quantity / 1000;
+  else if (product.unit === "ml" && sellUnit === "L") qtyInBase = quantity * 1000;
+  return product.price * qtyInBase;
+}
+
+/** Returns the sell units available for a given base unit */
+export function getSellUnits(baseUnit: Unit): Unit[] {
+  if (baseUnit === "kg") return ["kg", "g"];
+  if (baseUnit === "g") return ["g", "kg"];
+  if (baseUnit === "L") return ["L", "ml"];
+  if (baseUnit === "ml") return ["ml", "L"];
+  return ["piece"];
 }
 
 interface AppContextValue {
@@ -51,8 +80,8 @@ interface AppContextValue {
   deleteProduct: (id: string) => void;
 
   cartItems: CartItem[];
-  addToCart: (product: Product, quantity: number, customPrice?: number) => void;
-  updateCartItem: (cartId: string, quantity: number, customPrice?: number) => void;
+  addToCart: (product: Product, quantity: number, sellUnit: Unit, customPrice?: number) => void;
+  updateCartItem: (cartId: string, quantity: number, sellUnit: Unit, customPrice?: number) => void;
   removeFromCart: (cartId: string) => void;
   clearCart: () => void;
   cartTotal: number;
@@ -74,7 +103,13 @@ const PRODUCTS_KEY = "kade_products";
 const BILLS_KEY = "kade_bills";
 const SHOP_KEY = "kade_shop";
 
-const DEFAULT_SHOP: ShopDetails = { name: "KADE", phone: "", address: "", receiptMessage: "ස්තූතියි · Thank you" };
+const DEFAULT_SHOP: ShopDetails = {
+  name: "KADE",
+  phone: "",
+  address: "",
+  receiptMessage: "ස්තූතියි · Thank you",
+  printerWidth: "80mm",
+};
 
 function genId(): string {
   return Date.now().toString() + Math.random().toString(36).substr(2, 9);
@@ -93,7 +128,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const shopRaw = pairs[2][1];
       if (productsRaw) setProducts(JSON.parse(productsRaw));
       if (billsRaw) setBills(JSON.parse(billsRaw));
-      if (shopRaw) setShopDetails(JSON.parse(shopRaw));
+      if (shopRaw) {
+        const saved = JSON.parse(shopRaw);
+        setShopDetails({ ...DEFAULT_SHOP, ...saved });
+      }
     });
   }, []);
 
@@ -109,8 +147,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const addProduct = useCallback(
     (product: Omit<Product, "id">) => {
-      const newProduct: Product = { ...product, id: genId() };
-      saveProducts([...products, newProduct]);
+      saveProducts([...products, { ...product, id: genId() }]);
     },
     [products, saveProducts]
   );
@@ -134,26 +171,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     AsyncStorage.setItem(SHOP_KEY, JSON.stringify(details));
   }, []);
 
-  const cartTotal = cartItems.reduce((sum, item) => {
-    const price = item.customPrice ?? item.product.price;
-    return sum + price * item.quantity;
-  }, 0);
+  const cartTotal = cartItems.reduce((sum, item) => sum + item.lineTotal, 0);
 
   const addToCart = useCallback(
-    (product: Product, quantity: number, customPrice?: number) => {
-      const existing = cartItems.find((c) => c.product.id === product.id);
+    (product: Product, quantity: number, sellUnit: Unit, customPrice?: number) => {
+      const total = calcLineTotal(product, quantity, sellUnit, customPrice);
+      // Same product + same sellUnit → merge quantities
+      const existing = cartItems.find(
+        (c) => c.product.id === product.id && c.sellUnit === sellUnit && c.customPrice === undefined && customPrice === undefined
+      );
       if (existing) {
         setCartItems(
           cartItems.map((c) =>
-            c.product.id === product.id
-              ? { ...c, quantity: c.quantity + quantity, customPrice: customPrice ?? c.customPrice }
+            c.cartId === existing.cartId
+              ? { ...c, quantity: c.quantity + quantity, lineTotal: c.lineTotal + total }
               : c
           )
         );
       } else {
         setCartItems([
           ...cartItems,
-          { cartId: genId(), product, quantity, customPrice },
+          { cartId: genId(), product, quantity, sellUnit, lineTotal: total, customPrice },
         ]);
       }
     },
@@ -161,11 +199,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateCartItem = useCallback(
-    (cartId: string, quantity: number, customPrice?: number) => {
+    (cartId: string, quantity: number, sellUnit: Unit, customPrice?: number) => {
       setCartItems(
-        cartItems.map((c) =>
-          c.cartId === cartId ? { ...c, quantity, customPrice } : c
-        )
+        cartItems.map((c) => {
+          if (c.cartId !== cartId) return c;
+          const total = calcLineTotal(c.product, quantity, sellUnit, customPrice);
+          return { ...c, quantity, sellUnit, lineTotal: total, customPrice };
+        })
       );
     },
     [cartItems]
@@ -178,9 +218,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [cartItems]
   );
 
-  const clearCart = useCallback(() => {
-    setCartItems([]);
-  }, []);
+  const clearCart = useCallback(() => setCartItems([]), []);
 
   const saveBill = useCallback(
     (cash: number): Bill => {
@@ -199,25 +237,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [cartItems, cartTotal, bills, saveBillsList]
   );
 
-  const clearBillHistory = useCallback(() => {
-    saveBillsList([]);
-  }, [saveBillsList]);
+  const clearBillHistory = useCallback(() => saveBillsList([]), [saveBillsList]);
 
   const exportData = useCallback(async () => {
     try {
-      const data = JSON.stringify(
-        { version: 1, products, bills, shopDetails, exportedAt: Date.now() },
-        null,
-        2
-      );
       if (Platform.OS === "web") {
         Alert.alert("Export", "Export is only available on mobile devices.");
         return;
       }
-      const path = FileSystem.documentDirectory + "kade-backup.json";
-      await FileSystem.writeAsStringAsync(path, data, {
-        encoding: "utf8",
-      });
+      const data = JSON.stringify(
+        { version: 2, products, bills, shopDetails, exportedAt: Date.now() },
+        null,
+        2
+      );
+      const path = (FileSystem.documentDirectory ?? "") + "kade-backup.json";
+      await FileSystem.writeAsStringAsync(path, data);
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
         await Sharing.shareAsync(path, {
@@ -226,7 +260,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           UTI: "public.json",
         });
       } else {
-        Alert.alert("Exported", `Database saved to: ${path}`);
+        Alert.alert("Exported", `Saved to: ${path}`);
       }
     } catch (e) {
       Alert.alert("Export Failed", String(e));
@@ -246,56 +280,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (result.canceled) return;
 
       const asset = result.assets[0];
-      const content = await FileSystem.readAsStringAsync(asset.uri, {
-        encoding: "utf8",
-      });
+      const content = await FileSystem.readAsStringAsync(asset.uri);
       const imported = JSON.parse(content);
 
       if (!imported.products || !Array.isArray(imported.products)) {
-        Alert.alert("Invalid File", "This file does not appear to be a valid Kade backup.");
+        Alert.alert("Invalid File", "This does not appear to be a valid Kade backup.");
         return;
       }
 
-      // Merge products — skip those with duplicate IDs
       const existingIds = new Set(products.map((p) => p.id));
-      const newProducts = (imported.products as Product[]).filter(
-        (p) => !existingIds.has(p.id)
-      );
-      const mergedProducts = [...products, ...newProducts];
-      saveProducts(mergedProducts);
+      const newProducts = (imported.products as Product[]).filter((p) => !existingIds.has(p.id));
+      saveProducts([...products, ...newProducts]);
 
-      // Append bills (avoid duplicate IDs)
+      let newBillCount = 0;
       if (imported.bills && Array.isArray(imported.bills)) {
         const existingBillIds = new Set(bills.map((b) => b.id));
-        const newBills = (imported.bills as Bill[]).filter(
-          (b) => !existingBillIds.has(b.id)
-        );
-        const mergedBills = [...bills, ...newBills].sort(
-          (a, b) => b.timestamp - a.timestamp
-        );
-        saveBillsList(mergedBills);
+        const newBills = (imported.bills as Bill[]).filter((b) => !existingBillIds.has(b.id));
+        newBillCount = newBills.length;
+        saveBillsList([...bills, ...newBills].sort((a, b) => b.timestamp - a.timestamp));
       }
 
-      // Optionally import shop details if current one is default
       if (
         imported.shopDetails &&
         shopDetails.name === DEFAULT_SHOP.name &&
         !shopDetails.phone &&
         !shopDetails.address
       ) {
-        updateShopDetails(imported.shopDetails);
+        updateShopDetails({ ...DEFAULT_SHOP, ...imported.shopDetails });
       }
 
       Alert.alert(
         "Import Successful",
-        `Merged ${newProducts.length} new product(s) and ${
-          imported.bills ? (imported.bills as Bill[]).filter(
-            (b: Bill) => !bills.find((existing) => existing.id === b.id)
-          ).length : 0
-        } new bill(s).`
+        `Added ${newProducts.length} new product(s) and ${newBillCount} new bill(s).`
       );
     } catch (e) {
-      Alert.alert("Import Failed", "Could not read or parse the selected file. " + String(e));
+      Alert.alert("Import Failed", "Could not read the selected file.\n" + String(e));
     }
   }, [products, bills, shopDetails, saveProducts, saveBillsList, updateShopDetails]);
 

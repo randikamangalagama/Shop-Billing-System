@@ -1,0 +1,16 @@
+1. Unit Measurement & Automatic Calculation
+"There are a few more issues with the app. Let’s look at an example: if we take sugar, when we add the product to the app, we usually enter the price for 1kg. However, if a customer buys 500g, we have a problem. Right now, we can't easily input that, and calculating it manually is time-consuming and frustrating.
+
+Please fix this so that we can set a base price for either 1kg or 1g. Then, when selling to a customer, we should be able to select the unit (g or kg) and enter the quantity. The app should then automatically calculate and display the total price. This specific quantity, unit, and calculated price must also be what appears on the printed receipt. This logic should also apply to liquids using milliliters (ml) and liters (l). Understood?"
+
+2. UI/Keyboard Overlap Issue
+"When we enter numbers, the input fields/popups appear from the bottom of the screen. Because of this, the keyboard pops up and covers the boxes, and it takes a while for the screen to shift up. It’s a real hassle. Please design it so the input boxes appear at the top or ensure they are user-friendly and not blocked by the keyboard. This needs to be a very fast and easy billing system."
+
+3. Database Export Error
+"The 'export database' issue is still not resolved. I am getting an error, so please re-check and fix that properly."
+
+4. Bluetooth Printer Sizes
+"Different portable Bluetooth printers use different paper/receipt sizes. Please research the standard receipt sizes available online and add a setting in the app to select the print size. This is important because if I provide this app to several different shops, they won't all be using the same model or size of Bluetooth printer."
+
+A quick note on the technical side:
+For the Unit Measurement issue, the most common way to handle this is to store a "Base Price per Unit" in your database and use a simple multiplier in the UI. For the Keyboard issue, I can suggest implementing a "Keyboard Avoiding View" (if you're using React Native) or adjusting the "Window Soft Input Mode" (for Android) to ensure the fields stay visible.
